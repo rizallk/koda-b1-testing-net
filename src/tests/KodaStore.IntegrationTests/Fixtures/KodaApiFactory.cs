@@ -4,34 +4,33 @@ using KodaStore.Application.Repositories;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Moq;
 
 namespace KodaStore.IntegrationTests.Fixtures;
 
 public class KodaApiFactory : WebApplicationFactory<Program>
 {
-  protected override void ConfigureWebHost(IWebHostBuilder builder)
+  protected override IHost CreateHost(IHostBuilder builder)
   {
-    builder.UseEnvironment("Testing");
-
-    builder.ConfigureAppConfiguration((context, config) =>
+    // Wajib di-set sebelum base.CreateHost() menjalankan Program.cs (baris 51-84)
+    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("Jwt__SigningKeyBase64")))
     {
-      // Fallback key khusus testing (aman di-commit ke Git)
       var testSigningKeyBase64 = Convert.ToBase64String(
           Encoding.UTF8.GetBytes("TestingJwtSigningKeyMinimal32Bytes!!")
       );
 
-      config.AddInMemoryCollection(new Dictionary<string, string?>
-      {
-        ["Jwt:SigningKeyBase64"] = testSigningKeyBase64
-      });
+      Environment.SetEnvironmentVariable("Jwt__SigningKeyBase64", testSigningKeyBase64);
+    }
 
-      // Menimpa dengan User Secrets lokal milik KodaStore.Api jika tersedia
-      config.AddUserSecrets<Program>();
-    });
+    return base.CreateHost(builder);
+  }
+
+  protected override void ConfigureWebHost(IWebHostBuilder builder)
+  {
+    builder.UseEnvironment("Testing");
 
     builder.ConfigureTestServices(services =>
     {
