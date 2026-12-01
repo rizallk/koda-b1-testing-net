@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using KodaStore.Application.Common;
 using KodaStore.Application.DTOs;
 using KodaStore.Application.Services;
@@ -51,9 +52,31 @@ public sealed class OrderController : ControllerBase
 
   [HttpPost]
   public async Task<ActionResult<OrderDetailResponse>> Create(
-      [FromBody] CreateOrderRequest request, CancellationToken ct
+      [FromBody] CreateOrderRequest request, [FromHeader(Name = "Idempotency-Key")] string? rawKey, CancellationToken ct
   )
   {
+    if (!Guid.TryParse(rawKey, out var idempotencyKey)
+      || idempotencyKey == Guid.Empty)
+    {
+      return BadRequest(new ProblemDetails
+      {
+        Title = "Invalid Idempotency-Key",
+        Detail = "Idempotency-Key wajib berupa GUID.",
+        Status = StatusCodes.Status400BadRequest
+      });
+    }
+
+    // Mengambil identitas user dari JWT.
+    var subject = User
+        .FindFirst(JwtRegisteredClaimNames.Sub)
+        ?.Value;
+
+    // Memastikan identitas user valid.
+    if (!Guid.TryParse(subject, out var userId))
+    {
+      return Unauthorized();
+    }
+
     try
     {
       var created = await _service.CreateAsync(request, ct);

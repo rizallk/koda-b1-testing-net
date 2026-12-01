@@ -1,0 +1,34 @@
+# Git repository
+.git
+.github
+
+# Visual Studio dan VS Code configuration
+.vs
+.vscode
+
+# Hasil build .NET
+**/bin
+**/obj
+
+# Automated testing output
+**/TestResults
+
+# Frontend tidak ikut di-build pada image backend
+web/
+**/node_modules
+
+# Project testing tidak diperlukan pada runtime API
+tests/
+
+# Credential dan konfigurasi sensitif
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Docker configuration
+Dockerfile
+docker-compose.yaml
+
+# File log
+**/*.log

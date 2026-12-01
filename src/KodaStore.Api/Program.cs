@@ -3,7 +3,6 @@ using System.Threading.RateLimiting;
 using KodaStore.Api.Middlewares;
 using KodaStore.Application;
 using KodaStore.Application.Security;
-using KodaStore.Application.Services;
 using KodaStore.Infrastructure;
 using KodaStore.Infrastructure.Identity;
 using KodaStore.Infrastructure.Persistence;
@@ -12,7 +11,10 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Http.Resilience;
 using Microsoft.IdentityModel.Tokens;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -199,6 +201,46 @@ builder.Services.AddAuthorizationBuilder()
         policy.RequireRole(AppRoles.Admin);
     });
 
+// Resilience Pattern
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services
+    .AddHttpClient("Shipping", client =>
+    {
+        var baseUrl = builder.Configuration["ExternalServices:Shipping:BaseUrl"];
+
+        client.BaseAddress = new Uri(
+            baseUrl ?? throw new InvalidOperationException(
+                "Shipping baseUrl belum tersedia"));
+        client.Timeout = Timeout.InfiniteTimeSpan;
+    })
+    .AddStandardResilienceHandler(option =>
+    {
+        // Timeout
+        option.TotalRequestTimeout.Timeout =
+            TimeSpan.FromSeconds(12);
+        // Retry
+        option.AttemptTimeout.Timeout =
+            TimeSpan.FromSeconds(3);
+        option.Retry.MaxRetryAttempts = 2;
+        option.Retry.Delay =
+            TimeSpan.FromMilliseconds(500);
+        option.Retry.UseJitter = true;
+        option.Retry.DisableForUnsafeHttpMethods();
+
+        // Circuit
+        option.CircuitBreaker.FailureRatio = 0.5;
+        option.CircuitBreaker.MinimumThroughput = 4;
+        option.CircuitBreaker.SamplingDuration =
+            TimeSpan.FromSeconds(20);
+        option.CircuitBreaker.BreakDuration =
+            TimeSpan.FromSeconds(10);
+
+
+    });
+}
+
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -206,6 +248,61 @@ app.UseExceptionHandler();
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
+    app.MapGet("api/v1/demo/shipping", async Task<IResult> (
+       string? scenario, IHttpClientFactory factory, ILoggerFactory loggerFactory, CancellationToken ct
+   ) =>
+   {
+       var logger = loggerFactory.CreateLogger("KodaStore.Shipping");
+
+       using var client = factory.CreateClient("Shipping");
+       try
+       {
+           var path = "/shipping/quote?scenario="
+               + Uri.EscapeDataString(scenario ?? "normal");
+
+           using var response = await client.GetAsync(path, ct);
+
+           if (!response.IsSuccessStatusCode)
+           {
+               logger.LogWarning("Shipping returned {StatusCode}", (int)response.StatusCode);
+
+               return Results.Problem(
+                   title: "Shipping Unavailable",
+                   statusCode: 503);
+           }
+
+           var body = await response.Content.ReadAsStringAsync(ct);
+
+           return Results.Content(body, "application/json");
+       }
+       catch (TimeoutRejectedException)
+       {
+           logger.LogWarning("Shipping Request Time out");
+
+           return Results.Problem(
+               title: "Shipping timeout",
+               statusCode: 504
+           );
+       }
+       catch (BrokenCircuitException)
+       {
+           logger.LogWarning("Shipping circuit breaker is open");
+
+           return Results.Problem(
+               title: "Shipping temporarily unavailable",
+               statusCode: 503
+           );
+       }
+       catch (HttpRequestException e)
+       {
+           logger.LogError(e, "Shipping connection failed");
+           return Results.Problem(
+               title: "Shipping connection failed",
+               statusCode: 503);
+       }
+
+   }).AllowAnonymous();
+
     using var scope = app.Services.CreateScope();
 
     var roleManager = scope.ServiceProvider
@@ -263,3 +360,8 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 app.MapControllers();
 
 app.Run();
+
+
+public partial class Program
+{
+}
